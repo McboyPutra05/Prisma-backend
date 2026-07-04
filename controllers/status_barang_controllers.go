@@ -25,11 +25,19 @@ func CreateStatusBarang(c *gin.Context) {
 
 	notifPetugas := models.Notification{
 		CustomerID: "PETUGAS",
-		Title:      "Pesanan Baru Masuk! 📦",
-		Message:    "Ada pesanan baru dari " + input.CustomerName + " dengan kode " + input.Code + " yang menunggu diproses.",
+		Title:      "PO Baru Masuk! 📦",
+		Message:    "Ada po baru dari " + input.CustomerName + " dengan kode " + input.Code + " yang menunggu diproses.",
 		IsRead:     false,
 	}
 	config.DB.Create(&notifPetugas)
+
+	notifCustomer := models.Notification{
+		CustomerID: fmt.Sprintf("%v", input.CustomerID),
+		Title:      "Barang Diterima, Input Cucian! 📦",
+		Message:    "Cucian Anda dengan PO " + input.Code + " (" + input.JenisBarang + ") telah diterima, segera input cucian nya dan menunggu proses.",
+		IsRead:     false,
+	}
+	config.DB.Create(&notifCustomer)
 
 	c.JSON(http.StatusOK, gin.H{"message": "Data status barang berhasil ditambahkan!", "data": input})
 }
