@@ -1,8 +1,9 @@
 package services
 
 import (
-    "prisma-laundry-backend/config"
-    "prisma-laundry-backend/models"
+	"prisma-laundry-backend/config"
+	"prisma-laundry-backend/models"
+	"strconv"
 )
 
 type TagihanBulananRes struct {
@@ -51,46 +52,67 @@ func UpdateStatusTagihan(id uint, status string) error {
 		Update("status", status).Error
 }
 
-// Tambahkan fungsi ini di paling bawah file services/tagihan.go
 func GetRekapTagihanSemuaCustomer() ([]TagihanBulananRes, error) {
-	var tagihans []models.Tagihan
+	var rincis []models.TagihanRinci
 	
-	// Preload User untuk mendapatkan nama Customer
-	err := config.DB.Preload("User").Find(&tagihans).Error
+	err := config.DB.Find(&rincis).Error
 	if err != nil {
 		return nil, err
 	}
 
-	// Gunakan map untuk mengelompokkan data berdasarkan UserID
-	rekapMap := make(map[uint]*TagihanBulananRes)
+	var users []models.User
+	err = config.DB.Where("role = 'customer'").Find(&users).Error
+	if err != nil {
+		return nil, err
+	}
 
-	for _, t := range tagihans {
-		if _, exists := rekapMap[t.UserID]; !exists {
-			rekapMap[t.UserID] = &TagihanBulananRes{
-				CustomerName: t.User.Name, // Asumsi di models.User ada kolom Name
+	userMap := make(map[string]string)
+	for _, u := range users {
+		userMap[strconv.Itoa(int(u.ID))] = u.Name
+	}
+
+	rekapMap := make(map[string]*TagihanBulananRes)
+
+	for _, r := range rincis {
+		custName := userMap[r.CustomerID]
+		if custName == "" {
+			custName = "Customer ID " + r.CustomerID
+		}
+
+		if _, exists := rekapMap[r.CustomerID]; !exists {
+			rekapMap[r.CustomerID] = &TagihanBulananRes{
+				CustomerName: custName,
 			}
 		}
 
-		rekap := rekapMap[t.UserID]
+		rekap := rekapMap[r.CustomerID]
+		totalVal := int(r.Total)
 		
-		// Deteksi bulan dari CreatedAt dan tambahkan Total-nya
-		switch t.CreatedAt.Month() {
-		case 1:  rekap.Jan += t.Total
-		case 2:  rekap.Feb += t.Total
-		case 3:  rekap.Mar += t.Total
-		case 4:  rekap.Apr += t.Total
-		case 5:  rekap.May += t.Total
-		case 6:  rekap.Jun += t.Total
-		case 7:  rekap.Jul += t.Total
-		case 8:  rekap.Aug += t.Total
-		case 9:  rekap.Sep += t.Total
-		case 10: rekap.Oct += t.Total
-		case 11: rekap.Nov += t.Total
-		case 12: rekap.Dec += t.Total
+		switch r.Bulan {
+		case "Januari":   rekap.Jan += totalVal
+		case "Februari":  rekap.Feb += totalVal
+		case "Maret":     rekap.Mar += totalVal
+		case "April":     rekap.Apr += totalVal
+		case "Mei":       rekap.May += totalVal
+		case "Juni":      rekap.Jun += totalVal
+		case "Juli":      rekap.Jul += totalVal
+		case "Agustus":   rekap.Aug += totalVal
+		case "September": rekap.Sep += totalVal
+		case "Oktober":   rekap.Oct += totalVal
+		case "November":  rekap.Nov += totalVal
+		case "Desember":  rekap.Dec += totalVal
 		}
 	}
 
-	// Ubah map menjadi slice/array untuk dikirim sebagai JSON
+	for _, u := range users {
+		idStr := strconv.Itoa(int(u.ID))
+		if _, exists := rekapMap[idStr]; !exists {
+			rekapMap[idStr] = &TagihanBulananRes{
+				CustomerName: u.Name,
+			}
+		}
+	}
+
 	var result []TagihanBulananRes
 	for _, r := range rekapMap {
 		result = append(result, *r)
