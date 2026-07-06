@@ -23,18 +23,12 @@ func main() {
 	// 3. Inisialisasi Router Gin
 	r := gin.Default()
 
-	// 4. Setup CORS (SANGAT PENTING!)
-	allowedOrigins := []string{"http://localhost:5173", "http://localhost:3000"}
-	if frontendURL := os.Getenv("FRONTEND_URL"); frontendURL != "" {
-		allowedOrigins = append(allowedOrigins, frontendURL)
-	}
-
+	// 4. Setup CORS (Allow All Origins untuk kehandalan Hackathon)
 	r.Use(cors.New(cors.Config{
-		AllowOrigins:     allowedOrigins,
+		AllowAllOrigins:  true,
 		AllowMethods:     []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
 		AllowHeaders:     []string{"Origin", "Content-Type", "Authorization"},
 		ExposeHeaders:    []string{"Content-Length"},
-		AllowCredentials: true,
 		MaxAge:           12 * time.Hour,
 	}))
 
