@@ -14,11 +14,8 @@ import (
 )
 
 func main() {
-	// 1. Membaca file .env (Password dan settingan DB)
-	err := godotenv.Load()
-	if err != nil {
-		log.Fatal("Gagal membaca file .env! Pastikan file .env sudah ada.")
-	}
+	// 1. Membaca file .env (jika ada, untuk development lokal)
+	_ = godotenv.Load()
 
 	// 2. Konek ke Database MySQL
 	config.ConnectDatabase()
@@ -27,10 +24,13 @@ func main() {
 	r := gin.Default()
 
 	// 4. Setup CORS (SANGAT PENTING!)
-	// Ini agar Frontend React (misal jalan di localhost:5173) diizinkan 
-	// mengambil data dari Backend Golang (localhost:8080)
+	allowedOrigins := []string{"http://localhost:5173", "http://localhost:3000"}
+	if frontendURL := os.Getenv("FRONTEND_URL"); frontendURL != "" {
+		allowedOrigins = append(allowedOrigins, frontendURL)
+	}
+
 	r.Use(cors.New(cors.Config{
-		AllowOrigins:     []string{"http://localhost:5173", "http://localhost:3000"}, // Sesuaikan dengan port React kamu
+		AllowOrigins:     allowedOrigins,
 		AllowMethods:     []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
 		AllowHeaders:     []string{"Origin", "Content-Type", "Authorization"},
 		ExposeHeaders:    []string{"Content-Length"},
