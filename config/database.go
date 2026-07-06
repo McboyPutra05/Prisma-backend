@@ -14,12 +14,19 @@ import (
 var DB *gorm.DB
 
 func ConnectDatabase() {
+	user := os.Getenv("DB_USER")
+	host := os.Getenv("DB_HOST")
+	port := os.Getenv("DB_PORT")
+	name := os.Getenv("DB_NAME")
+
+	log.Printf("[DB Config] Connecting to Host='%s', Port='%s', User='%s', DBName='%s'", host, port, user, name)
+
 	dsn := fmt.Sprintf("%s:%s@tcp(%s:%s)/%s?charset=utf8mb4&parseTime=True&loc=Local",
-		os.Getenv("DB_USER"),
+		user,
 		os.Getenv("DB_PASS"),
-		os.Getenv("DB_HOST"),
-		os.Getenv("DB_PORT"),
-		os.Getenv("DB_NAME"),
+		host,
+		port,
+		name,
 	)
 
 	database, err := gorm.Open(mysql.Open(dsn), &gorm.Config{})
