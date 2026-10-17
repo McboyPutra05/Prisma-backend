@@ -24,6 +24,7 @@ func SetupRoutes(r *gin.Engine) {
 		api.GET("/obat/export", controllers.ExportObatBulanan)
 
 		api.POST("/status-barang", controllers.CreateStatusBarang)
+		api.POST("/scan-surat-jalan", controllers.ScanSuratJalan)
 		api.GET("/status-barang", controllers.GetStatusBarang)
 		api.PUT("/status-barang/:id/status", controllers.UpdateStatusBarang)
 		api.PUT("/status-barang/:id/keterangan", controllers.UpdateKeteranganBarang)
