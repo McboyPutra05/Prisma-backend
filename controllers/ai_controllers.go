@@ -139,9 +139,17 @@ PANDUAN PEMBACAAN:
 3. Untuk tanggal, pastikan dalam format YYYY-MM-DD standar agar bisa langsung diproses kalender input.
 4. Kembalikan HANYA objek JSON valid tanpa komentar tambahan.`
 
-	model := os.Getenv("GEMINI_MODEL")
-	if model == "" {
-		model = "gemini-1.5-flash"
+	defaultModel := os.Getenv("GEMINI_MODEL")
+	if defaultModel == "" || defaultModel == "gemini-1.5-flash" {
+		defaultModel = "gemini-3.8-flash"
+	}
+
+	// Model candidate list untuk fallback jika satu model tidak tersedia
+	candidateModels := []string{defaultModel}
+	for _, fallback := range []string{"gemini-3.8-flash", "gemini-2.5-flash-lite", "gemini-flash-latest"} {
+		if fallback != defaultModel {
+			candidateModels = append(candidateModels, fallback)
+		}
 	}
 
 	geminiReqBody := GeminiRequest{
@@ -170,35 +178,53 @@ PANDUAN PEMBACAAN:
 		return
 	}
 
-	geminiURL := fmt.Sprintf("https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent?key=%s", model, apiKey)
-
 	client := &http.Client{Timeout: 45 * time.Second}
-	resp, err := client.Post(geminiURL, "application/json", bytes.NewBuffer(jsonBytes))
-	if err != nil {
-		c.JSON(http.StatusBadGateway, gin.H{"error": fmt.Sprintf("Gagal menghubungi layanan Gemini Vision AI: %v", err)})
-		return
-	}
-	defer resp.Body.Close()
-
-	respBytes, err := io.ReadAll(resp.Body)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Gagal membaca respon dari Gemini AI"})
-		return
-	}
-
+	var lastErrorMsg string
 	var geminiResp GeminiResponse
-	if err := json.Unmarshal(respBytes, &geminiResp); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Gagal mengurai respon JSON dari Gemini AI"})
-		return
+	success := false
+
+	for _, tryModel := range candidateModels {
+		geminiURL := fmt.Sprintf("https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent?key=%s", tryModel, apiKey)
+		resp, err := client.Post(geminiURL, "application/json", bytes.NewBuffer(jsonBytes))
+		if err != nil {
+			lastErrorMsg = fmt.Sprintf("Gagal menghubungi layanan Gemini: %v", err)
+			continue
+		}
+
+		respBytes, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil {
+			lastErrorMsg = "Gagal membaca respon dari Gemini AI"
+			continue
+		}
+
+		var currentResp GeminiResponse
+		if err := json.Unmarshal(respBytes, &currentResp); err != nil {
+			lastErrorMsg = "Gagal mengurai respon JSON dari Gemini AI"
+			continue
+		}
+
+		if currentResp.Error != nil {
+			lastErrorMsg = currentResp.Error.Message
+			// Jika model not found / deprecated, lanjut coba model berikutnya
+			if strings.Contains(strings.ToLower(currentResp.Error.Message), "not found") ||
+				strings.Contains(strings.ToLower(currentResp.Error.Message), "no longer available") {
+				continue
+			}
+			// Error lain (seperti invalid API key) langsung berhenti
+			c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("Kesalahan dari Gemini AI: %s", currentResp.Error.Message)})
+			return
+		}
+
+		if len(currentResp.Candidates) > 0 && len(currentResp.Candidates[0].Content.Parts) > 0 {
+			geminiResp = currentResp
+			success = true
+			break
+		}
 	}
 
-	if geminiResp.Error != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("Kesalahan dari Gemini AI: %s", geminiResp.Error.Message)})
-		return
-	}
-
-	if len(geminiResp.Candidates) == 0 || len(geminiResp.Candidates[0].Content.Parts) == 0 {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Gemini AI tidak menghasilkan teks ekstraksi dari gambar tersebut"})
+	if !success {
+		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("Gagal memproses dengan Gemini AI: %s", lastErrorMsg)})
 		return
 	}
 
