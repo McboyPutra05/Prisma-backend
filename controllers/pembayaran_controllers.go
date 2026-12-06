@@ -25,6 +25,11 @@ func CreatePembayaran(c *gin.Context) {
 		return
 	}
 
+	if input.CustomerID == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Customer wajib dipilih"})
+		return
+	}
+
 	if input.Nominal <= 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Nominal pembayaran tidak valid"})
 		return
@@ -61,16 +66,20 @@ func GetPembayaran(c *gin.Context) {
 	query.Order("tanggal desc").Find(&pembayaranList)
 
 	var totalNominal float64 = 0
-	var formattedDetails []map[string]interface{}
+	formattedDetails := make([]map[string]interface{}, 0, len(pembayaranList))
 
 	for _, p := range pembayaranList {
 		var customer struct{ Name string }
 		config.DB.Table("users").Select("name").Where("id = ?", p.CustomerID).Scan(&customer)
+		custName := customer.Name
+		if custName == "" {
+			custName = "Customer #" + p.CustomerID
+		}
 
 		formattedDetails = append(formattedDetails, map[string]interface{}{
 			"id":         p.ID,
 			"tgl":        p.Tanggal,
-			"customer":   customer.Name,
+			"customer":   custName,
 			"keterangan": p.Keterangan,
 			"metode":     p.Metode,
 			"nominal":    p.Nominal,
@@ -90,11 +99,19 @@ func GetPembayaran(c *gin.Context) {
 
 func GetPembayaranCustomer(c *gin.Context) {
 	customerId := c.Param("id")
+	role := c.GetString("role")
+	authUserID := c.GetString("user_id_str")
+
+	// Proteksi IDOR: Customer hanya bisa melihat riwayat pembayarannya sendiri
+	if role == "customer" && customerId != authUserID {
+		c.JSON(http.StatusForbidden, gin.H{"error": "Anda tidak memiliki izin melihat pembayaran customer lain"})
+		return
+	}
 
 	var pembayaranList []models.Pembayaran
 	config.DB.Where("customer_id = ?", customerId).Order("tanggal desc").Find(&pembayaranList)
 
-	var formattedDetails []map[string]interface{}
+	formattedDetails := make([]map[string]interface{}, 0, len(pembayaranList))
 
 	for _, p := range pembayaranList {
 		tahun := ""

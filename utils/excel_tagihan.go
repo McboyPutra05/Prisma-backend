@@ -3,6 +3,7 @@ package utils
 import (
 	"fmt"
 	"prisma-laundry-backend/models"
+	"prisma-laundry-backend/services"
 	"time"
 
 	"github.com/xuri/excelize/v2"
@@ -129,6 +130,81 @@ func GenerateTagihanRinciExcel(customerName string, tagihans []models.TagihanRin
 	f.SetColWidth(sheet, "C", "C", 8) 
 	f.SetColWidth(sheet, "D", "E", 25)
 	f.SetColWidth(sheet, "F", "G", 15) 
+
+	return f, nil
+}
+
+
+// GenerateTagihanGeneralExcel membuat file Excel rekap tagihan bulanan semua customer
+func GenerateTagihanGeneralExcel(rekap []services.TagihanBulananRes, bulanFilter string) (*excelize.File, error) {
+	f := excelize.NewFile()
+	sheet := "Rekap Tagihan"
+	f.SetSheetName("Sheet1", sheet)
+
+	styleJudul, _ := f.NewStyle(&excelize.Style{
+		Font:      &excelize.Font{Bold: true, Size: 16},
+		Alignment: &excelize.Alignment{Horizontal: "center"},
+	})
+	styleHeader, _ := f.NewStyle(&excelize.Style{
+		Font:      &excelize.Font{Bold: true, Color: "FFFFFF"},
+		Fill:      excelize.Fill{Type: "pattern", Color: []string{"#2F56A6"}, Pattern: 1},
+		Alignment: &excelize.Alignment{Horizontal: "center", Vertical: "center"},
+	})
+	styleAngka, _ := f.NewStyle(&excelize.Style{
+		NumFmt: 3,
+	})
+	styleTotal, _ := f.NewStyle(&excelize.Style{
+		Font:   &excelize.Font{Bold: true},
+		NumFmt: 3,
+		Fill:   excelize.Fill{Type: "pattern", Color: []string{"#E8F0FE"}, Pattern: 1},
+	})
+
+	f.MergeCell(sheet, "A1", "O1")
+	judul := "REKAP TAGIHAN GENERAL PRISMA LAUNDRY"
+	if bulanFilter != "" {
+		judul = fmt.Sprintf("REKAP TAGIHAN GENERAL PRISMA LAUNDRY (%s)", bulanFilter)
+	}
+	f.SetCellValue(sheet, "A1", judul)
+	f.SetCellStyle(sheet, "A1", "A1", styleJudul)
+
+	headers := []string{"No", "Customer", "Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des", "Total"}
+	cols := []string{"A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O"}
+
+	for idx, h := range headers {
+		cell := fmt.Sprintf("%s3", cols[idx])
+		f.SetCellValue(sheet, cell, h)
+		f.SetCellStyle(sheet, cell, cell, styleHeader)
+	}
+
+	var grandTotal [13]int
+	for i, r := range rekap {
+		row := i + 4
+		rowTotal := r.Jan + r.Feb + r.Mar + r.Apr + r.May + r.Jun + r.Jul + r.Aug + r.Sep + r.Oct + r.Nov + r.Dec
+		vals := []int{r.Jan, r.Feb, r.Mar, r.Apr, r.May, r.Jun, r.Jul, r.Aug, r.Sep, r.Oct, r.Nov, r.Dec, rowTotal}
+
+		f.SetCellValue(sheet, fmt.Sprintf("A%d", row), i+1)
+		f.SetCellValue(sheet, fmt.Sprintf("B%d", row), r.CustomerName)
+		for mIdx, val := range vals {
+			cell := fmt.Sprintf("%s%d", cols[mIdx+2], row)
+			f.SetCellValue(sheet, cell, val)
+			f.SetCellStyle(sheet, cell, cell, styleAngka)
+			grandTotal[mIdx] += val
+		}
+	}
+
+	totalRow := len(rekap) + 4
+	f.SetCellValue(sheet, fmt.Sprintf("A%d", totalRow), "")
+	f.SetCellValue(sheet, fmt.Sprintf("B%d", totalRow), "GRAND TOTAL")
+	f.SetCellStyle(sheet, fmt.Sprintf("B%d", totalRow), fmt.Sprintf("B%d", totalRow), styleTotal)
+	for mIdx, gt := range grandTotal {
+		cell := fmt.Sprintf("%s%d", cols[mIdx+2], totalRow)
+		f.SetCellValue(sheet, cell, gt)
+		f.SetCellStyle(sheet, cell, cell, styleTotal)
+	}
+
+	f.SetColWidth(sheet, "A", "A", 5)
+	f.SetColWidth(sheet, "B", "B", 24)
+	f.SetColWidth(sheet, "C", "O", 14)
 
 	return f, nil
 }
