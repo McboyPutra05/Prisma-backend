@@ -51,6 +51,7 @@ type GeminiResponse struct {
 	Error      *struct {
 		Message string `json:"message"`
 		Code    int    `json:"code"`
+		Status  string `json:"status"`
 	} `json:"error,omitempty"`
 }
 
@@ -69,7 +70,7 @@ func ScanSuratJalan(c *gin.Context) {
 	apiKey := os.Getenv("GEMINI_API_KEY")
 	if apiKey == "" {
 		c.JSON(http.StatusBadRequest, gin.H{
-			"error": "GEMINI_API_KEY belum dikonfigurasi di server backend (.env atau Railway Variables). Dapatkan API Key gratis di https://aistudio.google.com",
+			"error": "GEMINI_API_KEY belum dikonfigurasi di server backend (.env).",
 		})
 		return
 	}
@@ -77,7 +78,6 @@ func ScanSuratJalan(c *gin.Context) {
 	// 1. Ambil file dari form upload
 	fileHeader, err := c.FormFile("image")
 	if err != nil {
-		// Coba fallback ke key "file"
 		fileHeader, err = c.FormFile("file")
 	}
 	if err != nil {
@@ -98,33 +98,39 @@ func ScanSuratJalan(c *gin.Context) {
 	}
 	defer file.Close()
 
-	fileBytes, err := io.ReadAll(file)
+	fileBytes, err := io.ReadAll(io.LimitReader(file, 12*1024*1024+1))
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Gagal membaca byte gambar"})
 		return
 	}
-
-	mimeType := fileHeader.Header.Get("Content-Type")
-	if mimeType == "" || mimeType == "application/octet-stream" {
-		mimeType = http.DetectContentType(fileBytes)
-	}
-
-	// Pastikan jenis file adalah gambar
-	if !strings.HasPrefix(mimeType, "image/") {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "File yang diunggah harus berupa gambar (JPEG, PNG, WEBP, dll.)"})
+	if len(fileBytes) > 12*1024*1024 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Ukuran gambar melebihi batas maksimal 12MB"})
 		return
 	}
 
+	// Validasi isi file asli via magic bytes agar tidak bisa di-spoof
+	detectedMime := http.DetectContentType(fileBytes)
+	if !strings.HasPrefix(detectedMime, "image/") {
+		// Beberapa foto kamera HP (HEIC/HEIF) mungkin terdeteksi octet-stream oleh DetectContentType Go standar
+		headerMime := fileHeader.Header.Get("Content-Type")
+		if !strings.HasPrefix(headerMime, "image/heic") && !strings.HasPrefix(headerMime, "image/heif") {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "File yang diunggah harus berupa gambar valid (JPEG, PNG, WEBP)"})
+			return
+		}
+		detectedMime = headerMime
+	}
+
 	base64Data := base64.StdEncoding.EncodeToString(fileBytes)
+	currentYear := time.Now().Year()
 
 	// 2. Susun prompt cerdas untuk Vision AI
-	prompt := `Anda adalah asisten AI OCR untuk operasional konveksi dan laundry garmen 'PRISMA LAUNDRY'.
+	prompt := fmt.Sprintf(`Anda adalah asisten AI OCR untuk operasional konveksi dan laundry garmen 'PRISMA LAUNDRY'.
 Tugas Anda adalah membaca dan menganalisis foto surat jalan, bon jalan, nota kirim pakaian, atau catatan penerimaan barang masuk dari konveksi/penjahit.
 
 Ekstrak data ke dalam format JSON dengan skema persis berikut:
 {
   "customer_name": "Nama konveksi/customer/brand pakaian (string atau kosong jika tidak ada)",
-  "tanggal": "Tanggal surat jalan dalam format YYYY-MM-DD (string, sesuaikan tahun saat ini jika hanya tertera tanggal/bulan)",
+  "tanggal": "Tanggal surat jalan dalam format YYYY-MM-DD (string, gunakan tahun %d jika hanya tertera tanggal/bulan)",
   "code": "Nomor Surat Jalan atau Kode PO (contoh: 'PO 89', 'SJ-012', 'PO 77')",
   "tukang_jahit": "Nama tukang jahit / asal penjahit (contoh: 'Pak Kumis', 'Amat', 'Jahit Asep')",
   "jenis_barang": "Nama / jenis pakaian (contoh: 'Celana Panjang Dws', 'Celana Pendek', 'Kemeja Katun')",
@@ -137,16 +143,16 @@ PANDUAN PEMBACAAN:
 1. Tulisan di surat jalan seringkali berupa tulisan tangan (handwriting) di kertas nota rangkap. Gunakan konteks industri garmen/laundry untuk menginterpretasi tulisan yang sulit dibaca.
 2. Jika ada beberapa baris atau nama barang, gabungkan nama barang atau ambil yang utama.
 3. Untuk tanggal, pastikan dalam format YYYY-MM-DD standar agar bisa langsung diproses kalender input.
-4. Kembalikan HANYA objek JSON valid tanpa komentar tambahan.`
+4. Kembalikan HANYA objek JSON valid tanpa komentar tambahan.`, currentYear)
 
 	defaultModel := os.Getenv("GEMINI_MODEL")
-	if defaultModel == "" || defaultModel == "gemini-1.5-flash" {
-		defaultModel = "gemini-3.8-flash"
+	if defaultModel == "" || defaultModel == "gemini-1.5-flash" || defaultModel == "gemini-3.8-flash" {
+		defaultModel = "gemini-3.5-flash"
 	}
 
-	// Model candidate list untuk fallback jika satu model tidak tersedia
+	// Daftar fallback model yang aktif di Google Generative AI
 	candidateModels := []string{defaultModel}
-	for _, fallback := range []string{"gemini-3.8-flash", "gemini-2.5-flash-lite", "gemini-flash-latest"} {
+	for _, fallback := range []string{"gemini-3.5-flash", "gemini-3.7-flash", "gemini-3-flash-preview", "gemini-flash-latest"} {
 		if fallback != defaultModel {
 			candidateModels = append(candidateModels, fallback)
 		}
@@ -159,7 +165,7 @@ PANDUAN PEMBACAAN:
 					{Text: prompt},
 					{
 						InlineData: &GeminiInlineData{
-							MimeType: mimeType,
+							MimeType: detectedMime,
 							Data:     base64Data,
 						},
 					},
@@ -187,33 +193,41 @@ PANDUAN PEMBACAAN:
 		geminiURL := fmt.Sprintf("https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent?key=%s", tryModel, apiKey)
 		resp, err := client.Post(geminiURL, "application/json", bytes.NewBuffer(jsonBytes))
 		if err != nil {
-			lastErrorMsg = fmt.Sprintf("Gagal menghubungi layanan Gemini: %v", err)
+			lastErrorMsg = fmt.Sprintf("Gagal menghubungi layanan Gemini (%s): %v", tryModel, err)
 			continue
 		}
 
 		respBytes, err := io.ReadAll(resp.Body)
 		resp.Body.Close()
 		if err != nil {
-			lastErrorMsg = "Gagal membaca respon dari Gemini AI"
+			lastErrorMsg = fmt.Sprintf("Gagal membaca respon dari Gemini AI (%s)", tryModel)
+			continue
+		}
+
+		// Jika server error (5xx) atau rate limit (429), lanjut ke model fallback berikutnya
+		if resp.StatusCode == http.StatusServiceUnavailable || resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
+			lastErrorMsg = fmt.Sprintf("Model %s sedang sibuk/tidak tersedia (HTTP %d)", tryModel, resp.StatusCode)
 			continue
 		}
 
 		var currentResp GeminiResponse
 		if err := json.Unmarshal(respBytes, &currentResp); err != nil {
-			lastErrorMsg = "Gagal mengurai respon JSON dari Gemini AI"
+			lastErrorMsg = fmt.Sprintf("Gagal mengurai respon JSON dari Gemini AI (%s)", tryModel)
 			continue
 		}
 
 		if currentResp.Error != nil {
 			lastErrorMsg = currentResp.Error.Message
-			// Jika model not found / deprecated, lanjut coba model berikutnya
-			if strings.Contains(strings.ToLower(currentResp.Error.Message), "not found") ||
-				strings.Contains(strings.ToLower(currentResp.Error.Message), "no longer available") {
-				continue
+			msgLower := strings.ToLower(currentResp.Error.Message)
+
+			// Hanya hentikan langsung jika API Key invalid / permission denied (401/403)
+			if currentResp.Error.Code == 401 || currentResp.Error.Code == 403 || strings.Contains(msgLower, "api key not valid") {
+				c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("API Key Gemini bermasalah: %s", currentResp.Error.Message)})
+				return
 			}
-			// Error lain (seperti invalid API key) langsung berhenti
-			c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("Kesalahan dari Gemini AI: %s", currentResp.Error.Message)})
-			return
+
+			// Untuk model not found, deprecated, unavailable, atau overload -> coba model berikutnya
+			continue
 		}
 
 		if len(currentResp.Candidates) > 0 && len(currentResp.Candidates[0].Content.Parts) > 0 {
@@ -224,7 +238,7 @@ PANDUAN PEMBACAAN:
 	}
 
 	if !success {
-		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("Gagal memproses dengan Gemini AI: %s", lastErrorMsg)})
+		c.JSON(http.StatusBadGateway, gin.H{"error": fmt.Sprintf("Gagal memproses gambar dengan Gemini AI: %s", lastErrorMsg)})
 		return
 	}
 
@@ -243,7 +257,7 @@ PANDUAN PEMBACAAN:
 	var result ScanSuratJalanResult
 	if err := json.Unmarshal([]byte(cleanJSON), &result); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{
-			"error":     "Gagal memetakan hasil AI ke format data surat jalan",
+			"error":    "Gagal memetakan hasil AI ke format data surat jalan",
 			"raw_text": cleanJSON,
 		})
 		return
