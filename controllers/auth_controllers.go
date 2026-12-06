@@ -21,13 +21,13 @@ func Login(c *gin.Context) {
 	var user models.User
 
 	if err := config.DB.Where("phone = ?", input.Phone).First(&user).Error; err != nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "No. WhatsApp tidak terdaftar!"})
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "No. WhatsApp atau password salah!"})
 		return
 	}
 
 	err := bcrypt.CompareHashAndPassword([]byte(user.Password), []byte(input.Password))
 	if err != nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Password salah!"})
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "No. WhatsApp atau password salah!"})
 		return
 	}
 
@@ -52,15 +52,26 @@ func Login(c *gin.Context) {
 type InputUser struct {
 	Name     string `json:"name" binding:"required"`
 	Phone    string `json:"phone" binding:"required"`
-	Password string `json:"password" binding:"required"`
-	Role     string `json:"role" binding:"required"` 
+	Password string `json:"password" binding:"required,min=6"`
+	Role     string `json:"role" binding:"required"`
 }
 
 func CreateUser(c *gin.Context) {
 	var input InputUser
 
 	if err := c.ShouldBindJSON(&input); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Format input salah. Pastikan name, phone, password, dan role terisi."})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Format input salah. Pastikan name, phone, password (minimal 6 karakter), dan role terisi."})
+		return
+	}
+
+	if input.Role != "admin" && input.Role != "petugas" && input.Role != "customer" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Role tidak valid. Pilih admin, petugas, atau customer."})
+		return
+	}
+
+	var existing models.User
+	if err := config.DB.Where("phone = ?", input.Phone).First(&existing).Error; err == nil {
+		c.JSON(http.StatusConflict, gin.H{"error": "Nomor WhatsApp sudah terdaftar!"})
 		return
 	}
 
@@ -78,11 +89,17 @@ func CreateUser(c *gin.Context) {
 	}
 
 	if err := config.DB.Create(&user).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "No. WA mungkin sudah terdaftar atau gagal menyimpan ke database"})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Gagal menyimpan user ke database"})
 		return
 	}
 
 	c.JSON(http.StatusOK, gin.H{
 		"message": "Akun " + input.Name + " dengan role " + input.Role + " berhasil dibuat!",
+		"data": gin.H{
+			"id":    user.ID,
+			"name":  user.Name,
+			"phone": user.Phone,
+			"role":  user.Role,
+		},
 	})
 }

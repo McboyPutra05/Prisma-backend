@@ -13,7 +13,7 @@ import (
 func GetCustomers(c *gin.Context) {
 	var customers []models.User
 
-	if err := config.DB.Where("role = ?", "customer").Order("created_at desc").Find(&customers).Error; err != nil {
+	if err := config.DB.Select("id, name, phone, role, billing_cycle, created_at").Where("role = ?", "customer").Order("created_at desc").Find(&customers).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Gagal mengambil data customer"})
 		return
 	}
@@ -25,7 +25,7 @@ func GetCustomers(c *gin.Context) {
 func GetPetugas(c *gin.Context) {
 	var petugas []models.User
 
-	if err := config.DB.Where("role = ?", "petugas").Order("created_at desc").Find(&petugas).Error; err != nil {
+	if err := config.DB.Select("id, name, phone, role, created_at").Where("role = ?", "petugas").Order("created_at desc").Find(&petugas).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Gagal mengambil data petugas"})
 		return
 	}
@@ -37,7 +37,7 @@ func GetPetugas(c *gin.Context) {
 func GetAdmin(c *gin.Context) {
 	var admin []models.User
 
-	if err := config.DB.Where("role = ?", "admin").Order("created_at desc").Find(&admin).Error; err != nil {
+	if err := config.DB.Select("id, name, phone, role, created_at").Where("role = ?", "admin").Order("created_at desc").Find(&admin).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Gagal mengambil data admin"})
 		return
 	}
@@ -48,7 +48,7 @@ func GetAdmin(c *gin.Context) {
 type CreateCustomerInput struct {
 	Name         string `json:"name" binding:"required"`
 	Phone        string `json:"phone" binding:"required"`
-	Password     string `json:"password" binding:"required"`
+	Password     string `json:"password" binding:"required,min=6"`
 	Role         string `json:"role"`
 	BillingCycle string `json:"billing_cycle"`
 }
@@ -57,7 +57,13 @@ func CreateCustomer(c *gin.Context) {
 	var input CreateCustomerInput
 
 	if err := c.ShouldBindJSON(&input); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Format input tidak valid. Pastikan semua kolom terisi."})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Format input tidak valid. Pastikan semua kolom terisi dan password minimal 6 karakter."})
+		return
+	}
+
+	var existing models.User
+	if err := config.DB.Where("phone = ?", input.Phone).First(&existing).Error; err == nil {
+		c.JSON(http.StatusConflict, gin.H{"error": "Nomor WhatsApp customer sudah terdaftar!"})
 		return
 	}
 
@@ -87,5 +93,14 @@ func CreateCustomer(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"message": "Customer berhasil ditambahkan!", "data": newCustomer})
+	c.JSON(http.StatusOK, gin.H{
+		"message": "Customer berhasil ditambahkan!",
+		"data": gin.H{
+			"id":            newCustomer.ID,
+			"name":          newCustomer.Name,
+			"phone":         newCustomer.Phone,
+			"role":          newCustomer.Role,
+			"billing_cycle": newCustomer.BillingCycle,
+		},
+	})
 }

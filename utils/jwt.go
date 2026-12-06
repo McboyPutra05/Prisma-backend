@@ -1,23 +1,36 @@
 package utils
 
 import (
+	"errors"
 	"os"
 	"time"
+
 	"github.com/golang-jwt/jwt/v5"
 )
 
-// Rahasia untuk kunci JWT (Nanti taruh di file .env ya: JWT_SECRET=rahasia_prisma_123)
-var jwtSecret = []byte(os.Getenv("JWT_SECRET"))
+// GetJWTSecret membaca JWT_SECRET secara dinamis setelah .env dimuat.
+func GetJWTSecret() ([]byte, error) {
+	secret := os.Getenv("JWT_SECRET")
+	if secret == "" {
+		return nil, errors.New("JWT_SECRET belum dikonfigurasi pada environment server")
+	}
+	return []byte(secret), nil
+}
 
-// Fungsi untuk membuat Token JWT saat berhasil Login
+// GenerateToken membuat JWT token dengan masa berlaku 24 jam.
 func GenerateToken(userID uint, role string) (string, error) {
-	// Isi dari tiket (Payload)
+	secret, err := GetJWTSecret()
+	if err != nil {
+		return "", err
+	}
+
 	claims := jwt.MapClaims{
 		"user_id": userID,
 		"role":    role,
-		"exp":     time.Now().Add(time.Hour * 24).Unix(), // Tiket hangus dalam 24 Jam
+		"exp":     time.Now().Add(24 * time.Hour).Unix(),
+		"iat":     time.Now().Unix(),
 	}
 
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
-	return token.SignedString(jwtSecret)
+	return token.SignedString(secret)
 }
